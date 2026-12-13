@@ -116,12 +116,13 @@ row_fim = df_periodo.iloc[-1]
 row_ant = df_periodo.iloc[-2]
 
 # --- ABAS DO PAINEL ---
-aba_geral, aba_segmentos, aba_metabolismo, aba_explorador = st.tabs(
+aba_geral, aba_segmentos, aba_metabolismo, aba_explorador, aba_correlacao = st.tabs(
     [
         "📊 Visão Geral & Recomposição",
         "💪 Análise Segmentada (Membros & Tronco)",
         "🔥 Metabolismo & Hidratação",
         "🔎 Explorador & Dados Completos",
+        "🌡️ Matriz de Correlação",
     ]
 )
 
@@ -555,3 +556,160 @@ with aba_explorador:
         df_tabela.style.format("{:.2f}", na_rep="—"),
         use_container_width=True,
     )
+
+# ==============================================================================
+# ABA 5: MATRIZ DE CORRELAÇÃO (MAPA DE CALOR)
+# ==============================================================================
+with aba_correlacao:
+    st.subheader("🌡️ Mapa de Calor — Correlação entre Variáveis")
+    st.markdown(
+        "Valores próximos de **+1,00** (azul escuro) indicam que os indicadores sobem ou descem juntos; "
+        "valores próximos de **-1,00** (vermelho escuro) indicam comportamento inverso."
+    )
+
+    if len(df_periodo) < 3:
+        st.warning(
+            "Para calcular correlações estatísticas confiáveis, selecione um intervalo com pelo menos **3 avaliações** na barra lateral."
+        )
+    else:
+        grupos_corr = {
+            "Indicadores Principais (Visão Macro)": [
+                "Massa (kg)",
+                "Nível de gordura (%)",
+                "Massa adiposa (kg)",
+                "Massa muscular (kg)",
+                "Massa muscular (%)",
+                "Massa não adiposa/FFM (kg)",
+                "Gordura visceral",
+                "Idade metabólica (anos)",
+                "Taxa metabólica basal (kcal)",
+                "Ingestão Calórica",
+                "Proporção de água corporal (%)",
+                "Água corporal total / TBW (kg)",
+                "IMC (kg/m²)",
+                "Sarcopenia (kg/m²)",
+            ],
+            "Gordura vs. Músculo por Segmento": [
+                "Massa adiposa (kg)",
+                "Massa muscular (kg)",
+                "Proporção de gordura do tronco (%)",
+                "Proporção de gordura do braço esquerdo (%)",
+                "Proporção de gordura do braço direito (%)",
+                "Proporção de gordura da perna esquerda (%)",
+                "Proporção de gordura da perna direita (%)",
+                "Massa muscular do tronco (kg)",
+                "Massa muscular do braço esquerdo (kg)",
+                "Massa muscular do braço direito (kg)",
+                "Massa muscular da perna esquerda (kg)",
+                "Massa muscular da perna direita (kg)",
+            ],
+            "Seleção Personalizada": [],
+        }
+
+        c_corr1, c_corr2 = st.columns([2, 1])
+        with c_corr1:
+            grupo_escolhido = st.selectbox(
+                "Conjunto de variáveis:",
+                options=list(grupos_corr.keys()),
+                index=0,
+                key="corr_grupo",
+            )
+        with c_corr2:
+            metodo_corr = st.selectbox(
+                "Método de correlação:",
+                options=["pearson", "spearman"],
+                format_func=lambda m: "Pearson (Linear)" if m == "pearson" else "Spearman (Tendência / Ordem)",
+                index=0,
+                key="corr_metodo",
+            )
+
+        todos_ind = [
+            c
+            for c in df_periodo.columns
+            if c not in ("Data_Avaliacao", "Data_Str", "Outros_Tecidos_kg")
+        ]
+
+        if grupo_escolhido == "Seleção Personalizada":
+            vars_corr = st.multiselect(
+                "Escolha as variáveis para cruzar (mínimo 2):",
+                options=todos_ind,
+                default=[
+                    "Massa (kg)",
+                    "Nível de gordura (%)",
+                    "Massa muscular (kg)",
+                    "Proporção de água corporal (%)",
+                    "Ingestão Calórica",
+                    "Gordura visceral",
+                ],
+                key="corr_custom_vars",
+            )
+        else:
+            vars_corr = [c for c in grupos_corr[grupo_escolhido] if c in df_periodo.columns]
+
+        if len(vars_corr) < 2:
+            st.info("Selecione pelo menos **2 variáveis** para gerar o mapa de calor.")
+        else:
+            # Remove colunas constantes no período selecionado (desvio padrão = 0)
+            df_num_corr = df_periodo[vars_corr].copy()
+            cols_validas = [c for c in df_num_corr.columns if df_num_corr[c].nunique(dropna=True) > 1]
+            cols_constantes = [c for c in vars_corr if c not in cols_validas]
+
+            if cols_constantes:
+                st.caption(
+                    f"Variáveis sem variação no período (omitidas da matriz): {', '.join(cols_constantes)}"
+                )
+
+            if len(cols_validas) < 2:
+                st.warning("Não há variáveis suficientes com variação neste recorte de datas.")
+            else:
+                matriz_corr = df_num_corr[cols_validas].corr(method=metodo_corr)
+
+                fig_heat = px.imshow(
+                    matriz_corr,
+                    text_auto=".2f",
+                    aspect="auto",
+                    color_continuous_scale="RdBu",
+                    zmin=-1,
+                    zmax=1,
+                    title=f"Matriz de Correlação ({metodo_corr.capitalize()}) — {len(df_periodo)} avaliações",
+                )
+                fig_heat.update_layout(
+                    height=max(520, len(cols_validas) * 38),
+                    xaxis_tickangle=-35,
+                )
+                st.plotly_chart(fig_heat, use_container_width=True)
+
+                # Inspecionar um par específico em gráfico de dispersão
+                st.divider()
+                st.subheader("🔍 Detalhar Relação entre Duas Variáveis")
+                cp1, cp2 = st.columns(2)
+                with cp1:
+                    var_x = st.selectbox(
+                        "Eixo X (variável explicativa):",
+                        options=cols_validas,
+                        index=0,
+                        key="corr_var_x",
+                    )
+                with cp2:
+                    idx_y_default = 1 if len(cols_validas) > 1 else 0
+                    var_y = st.selectbox(
+                        "Eixo Y (variável resposta):",
+                        options=cols_validas,
+                        index=idx_y_default,
+                        key="corr_var_y",
+                    )
+
+                r_par = matriz_corr.loc[var_x, var_y]
+                fig_scatter = px.scatter(
+                    df_periodo,
+                    x=var_x,
+                    y=var_y,
+                    text="Data_Str",
+                    title=f"{var_x} × {var_y} (r = {r_par:.2f})",
+                )
+                fig_scatter.update_traces(
+                    textposition="top center",
+                    marker=dict(size=11, color="#2C3E50"),
+                )
+                fig_scatter.update_layout(height=380)
+                st.plotly_chart(fig_scatter, use_container_width=True)
